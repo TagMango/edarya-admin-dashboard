@@ -121,13 +121,46 @@ export const dashboardApi = {
     );
     return response.data.result;
   },
-  getUsers: async (
-    creator: string,
-    page: number = 1,
-    limit: number = 10
-  ): Promise<User[]> => {
+  getUsers: async ({
+    creator,
+    mango,
+    search,
+    page,
+    limit,
+    format,
+  }: {
+    creator: string;
+    mango?: string | string[];
+    search?: string;
+    page: number;
+    limit: number;
+    format?: string;
+  }): Promise<User[]> => {
+    const params: Record<string, string | number> = {
+      creator,
+      page,
+      limit,
+    };
+    if (mango) {
+      if (Array.isArray(mango)) {
+        // If it's an array, join with commas
+        params["mango"] = mango.join(",");
+      } else {
+        // If it's a single string
+        params["mango"] = mango;
+      }
+    }
+    if (search) {
+      params["search"] = search;
+    }
+    if (format) {
+      params["format"] = format;
+    }
+    const queryString = Object.entries(params)
+      .map(([key, value]) => `${key}=${value}`)
+      .join("&");
     const response = await apiClient.get<ApiResponse<User[]>>(
-      `${API_CONFIG.ENDPOINTS.USERS}?creator=${creator}&page=${page}&limit=${limit}`
+      `${API_CONFIG.ENDPOINTS.USERS}?${queryString}`
     );
     return response.data.result;
   },

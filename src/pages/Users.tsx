@@ -129,7 +129,7 @@ export function Users() {
             url={creator.host || ''} 
             metadata={metadata.metadata}
           />
-          <UserList totalUsers={metadata.metadata.totalUsers} creatorId={creator.creator} />
+          <UserList mangoes={metadata.mangoes} totalUsers={metadata.metadata.totalUsers} creatorId={creator.creator} />
         </div>
       )}
     </div>

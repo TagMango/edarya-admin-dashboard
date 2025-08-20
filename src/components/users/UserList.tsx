@@ -1,45 +1,67 @@
-import { useState, useEffect } from 'react'
-import { Search, Filter, ChevronLeft, ChevronRight } from 'lucide-react'
+import { useState, useEffect, useCallback } from 'react'
+import { Search, Filter, ChevronLeft, ChevronRight, Download, LoaderCircle } from 'lucide-react'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
-import { dashboardApi, User } from '@/services/api'
+import { dashboardApi, Mango, User } from '@/services/api'
 import { UserDetailsDrawer } from './UserDetailsDrawer'
 
 interface UserListProps {
   creatorId: string,
+  mangoes: Mango[],
   totalUsers: number
 }
 
-export function UserList({ creatorId, totalUsers }: UserListProps) {
+export function UserList({ creatorId, totalUsers, mangoes }: UserListProps) {
   const [users, setUsers] = useState<User[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [searchTerm, setSearchTerm] = useState('')
-  const [roleFilter, setRoleFilter] = useState('')
-  const [statusFilter, setStatusFilter] = useState('')
+  const [mangoFilter, setMangoFilter] = useState<string[]>([])
   const [currentPage, setCurrentPage] = useState(1)
   const [limit] = useState(25)
+  const [isMangoDropdownOpen, setIsMangoDropdownOpen] = useState(false)
+  const [isDownloading, setIsDownloading] = useState(false)
   
   // Drawer state
   const [selectedUser, setSelectedUser] = useState<User | null>(null)
   const [isDrawerOpen, setIsDrawerOpen] = useState(false)
 
+  // Close dropdown when clicking outside
   useEffect(() => {
-    const fetchData = async () => {
-      try {
-        setLoading(true)
-        setError(null)
-        
-        // Fetch users for current page
-        const usersResponse = await dashboardApi.getUsers(creatorId, currentPage, limit)
-        setUsers(usersResponse)
-      } catch (err) {
-        setError(err instanceof Error ? err.message : 'Failed to fetch data')
-      } finally {
-        setLoading(false)
+    const handleClickOutside = (event: MouseEvent) => {
+      const target = event.target as Element
+      if (!target.closest('#mango-filter-container')) {
+        setIsMangoDropdownOpen(false)
       }
     }
 
+    document.addEventListener('mousedown', handleClickOutside)
+    return () => document.removeEventListener('mousedown', handleClickOutside)
+  }, [])
+
+  // Fetch data function
+  const fetchData = useCallback(async () => {
+    try {
+      setLoading(true)
+      setError(null)
+      
+      const usersResponse = await dashboardApi.getUsers({
+        creator: creatorId,
+        mango: mangoFilter.length > 0 ? mangoFilter : undefined,
+        page: currentPage,
+        limit: limit,
+        search: searchTerm !== '' ? searchTerm : undefined,
+      })
+      setUsers(usersResponse)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to fetch data')
+    } finally {
+      setLoading(false)
+    }
+  }, [creatorId, currentPage, limit, mangoFilter, searchTerm])
+
+  // Initial data fetch and page change fetch
+  useEffect(() => {
     if (creatorId) {
       fetchData()
     }
@@ -48,9 +70,82 @@ export function UserList({ creatorId, totalUsers }: UserListProps) {
   const handlePageChange = (newPage: number) => {
     setCurrentPage(newPage)
     // Reset filters when changing pages
-    setSearchTerm('')
-    setRoleFilter('')
-    setStatusFilter('')
+    // setSearchTerm('')
+    // setMangoFilter('')
+  }
+
+  const handleSearch = () => {
+    setCurrentPage(1) // Reset to first page when searching
+    fetchData()
+  }
+
+  const handleDownload = async () => {
+    if (isDownloading) return
+    setIsDownloading(true)
+    const usersResponse = await dashboardApi.getUsers({
+      creator: creatorId,
+      mango: mangoFilter.length > 0 ? mangoFilter : undefined,
+      page: currentPage,
+      limit: limit,
+      search: searchTerm !== '' ? searchTerm : undefined,
+      format: 'csv'
+    })
+
+    const flattenedUsers: User[] = [];
+
+    usersResponse.map(user => {
+      user.orders.map(order => {
+        flattenedUsers.push({
+          ...user,
+          orders: [order]
+        })
+      })
+    });
+    
+    // Create CSV content
+    const headers = ['Name', 'Email', 'Country', 'Phone', 'Order Amount', 'Order Date', 'Mango Name', 'Mango Price', 'Mango Currency', 'Mango Recurring Type']
+    const csvContent = [
+      headers.join(','),
+      ...flattenedUsers.map(user => [
+        `"${user.fanName}"`,
+        `"${user.fanEmail}"`,
+        `"${user.fanCountry}"`,
+        `"${user.fanPhone}"`,
+        `"${user.orders[0].orderAmount}"`,
+        `"${user.orders[0].orderDate}"`,
+        `"${user.orders[0].mangoName}"`,
+        `"${user.orders[0].mangoPrice}"`,
+        `"${user.orders[0].mangoCurrency}"`,
+        `"${user.orders[0].mangoRecurringType}"`,
+        `"${user.orders[0].orderDate}"`
+      ].join(','))  
+    ].join('\n')
+
+    // Create and download file
+    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' })
+    const link = document.createElement('a')
+    const url = URL.createObjectURL(blob)
+    link.setAttribute('href', url)
+    link.setAttribute('download', `users_${new Date().toISOString().split('T')[0]}.csv`)
+    link.style.visibility = 'hidden'
+    document.body.appendChild(link)
+    link.click()
+    document.body.removeChild(link)
+    setIsDownloading(false)
+  }
+
+  const handleMangoFilterChange = (mangoId: string) => {
+    setMangoFilter(prev => {
+      if (prev.includes(mangoId)) {
+        return prev.filter(id => id !== mangoId)
+      } else {
+        return [...prev, mangoId]
+      }
+    })
+  }
+
+  const clearMangoFilter = () => {
+    setMangoFilter([])
   }
 
   const handleUserClick = (user: User) => {
@@ -66,15 +161,8 @@ export function UserList({ creatorId, totalUsers }: UserListProps) {
   // Use metadata for pagination info
   const totalPages = Math.ceil(totalUsers / limit)
 
-  const filteredUsers = users.filter(user => {
-    const matchesSearch = user.fanName.toLowerCase().includes(searchTerm.toLowerCase()) ||
-                         user.fanEmail.toLowerCase().includes(searchTerm.toLowerCase())
-    // Since the API doesn't provide role/status, we'll filter based on available data
-    const matchesRole = roleFilter === '' || true // Always true for now
-    const matchesStatus = statusFilter === '' || true // Always true for now
-    
-    return matchesSearch && matchesRole && matchesStatus
-  })
+  // Since filtering is now handled by the API, we use the users directly
+  const filteredUsers = users
 
   const getAvatarInitials = (name: string) => {
     return name.split(' ').map(word => word.charAt(0)).join('').toUpperCase().slice(0, 2)
@@ -148,6 +236,7 @@ export function UserList({ creatorId, totalUsers }: UserListProps) {
           <CardContent>
             <div className="flex flex-col sm:flex-row gap-4">
               <div className="flex-1 relative">
+            
                 <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 h-4 w-4 text-muted-foreground" />
                 <input
                   type="text"
@@ -157,6 +246,103 @@ export function UserList({ creatorId, totalUsers }: UserListProps) {
                   className="w-full pl-10 pr-4 py-2 border border-input rounded-md focus:outline-none focus:ring-2 focus:ring-ring"
                 />
               </div>
+              <div className="w-full sm:w-72 lg:w-96">
+                <div id="mango-filter-container" className="relative">
+                  <div className="border border-input rounded-md p-2 min-h-[42px]">
+                    {mangoFilter.length === 0 ? (
+                      <span className="text-muted-foreground text-sm">Filter by mango</span>
+                    ) : (
+                      <div className="flex flex-wrap gap-1">
+                        {mangoFilter.map((mangoId) => {
+                          const mango = mangoes.find(m => m._id === mangoId)
+                          return mango ? (
+                            <span
+                              key={mangoId}
+                              className="inline-flex items-center gap-1 px-2 py-1 bg-primary text-primary-foreground text-xs rounded-md cursor-pointer hover:bg-primary/80"
+                              onClick={() => handleMangoFilterChange(mangoId)}
+                            >
+                              {mango.mangoName}
+                              <span className="text-xs">×</span>
+                            </span>
+                          ) : null
+                        })}
+                        <span className="text-xs text-muted-foreground self-center">
+                          ({mangoFilter.length} selected)
+                        </span>
+                      </div>
+                    )}
+                  </div>
+                  <div className="absolute inset-y-0 right-0 flex items-center pr-2">
+                    <button
+                      type="button"
+                      onClick={() => setIsMangoDropdownOpen(!isMangoDropdownOpen)}
+                      className="text-muted-foreground hover:text-foreground"
+                    >
+                      <svg className="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" />
+                      </svg>
+                    </button>
+                  </div>
+                  
+                  {/* Dropdown */}
+                  <div className={`absolute z-10 w-full mt-1 bg-white border border-input rounded-md shadow-lg max-h-60 overflow-auto ${isMangoDropdownOpen ? 'block' : 'hidden'}`}>
+                    <div className="p-2">
+                      <div className="flex items-center justify-between mb-2">
+                        <span className="text-sm font-medium">Select mangoes</span>
+                        <button
+                          type="button"
+                          onClick={clearMangoFilter}
+                          className="text-xs text-muted-foreground hover:text-foreground"
+                        >
+                          Clear all
+                        </button>
+                      </div>
+                      {mangoes.map((mango) => (
+                        <label
+                          key={mango._id}
+                          className="flex items-center gap-2 p-2 hover:bg-accent/50 rounded cursor-pointer"
+                        >
+                          <input
+                            type="checkbox"
+                            checked={mangoFilter.includes(mango._id)}
+                            onChange={() => handleMangoFilterChange(mango._id)}
+                            className="rounded"
+                          />
+                          <span className="text-sm">
+                            {mango.mangoName} - ₹{mango.mangoPrice}
+                          </span>
+                        </label>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+              </div>
+              <div className="w-full sm:w-auto">
+                  <div className="relative w-full sm:w-auto">
+                    <div className="flex border border-input rounded-md overflow-hidden">
+                      <Button
+                        onClick={handleSearch}
+                        className="rounded-none border-0 border-r border-input px-4 py-2 flex items-center"
+                      >
+                        <Search className="h-4 w-4 mr-2" />
+                        Search
+                      </Button>
+                      <Button
+                        onClick={handleDownload}
+                        // variant="outline"
+                        className="rounded-none border-0 px-3 py-2"
+                        title="Download CSV"
+                        disabled={isDownloading}
+                      >
+                        {isDownloading ? (
+                          <LoaderCircle className="h-4 w-4 animate-spin" />
+                        ) : (
+                          <Download className="h-4 w-4" />
+                        )}
+                      </Button>
+                    </div>
+                  </div>
+                </div>
             </div>
           </CardContent>
         </Card>
